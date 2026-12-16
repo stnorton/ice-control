@@ -2373,6 +2373,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     flex-shrink: 0;
   }
   .var-key-desc { color: var(--muted); }
+  .archetype-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 12px; }
+  .archetype-item { background: rgba(15, 23, 42, 0.5); border: 1px solid rgba(51, 65, 85, 0.7); border-radius: 7px; padding: 7px 9px; font-size: 12px; line-height: 1.4; }
+  .archetype-item .archetype-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+  .archetype-item .archetype-desc { color: var(--muted); }
   .var-key-desc strong { color: var(--text); }
   .eq-block {
     background: #091122;
@@ -2743,6 +2747,14 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           </div>
           <div id="scouting-card-body" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;flex:1;"></div>
         </div>
+      </div>
+
+      <div class="card" id="archetype-guide-card" style="padding:12px 14px;">
+        <div class="card-title" style="margin-bottom:8px;">
+          <span id="archetype-guide-title">Team Style Archetypes</span>
+          <span id="archetype-guide-sub" style="font-size:11.5px;color:var(--muted);font-weight:400;">Evaluated in priority order from 0–100 5v5 percentiles</span>
+        </div>
+        <div class="archetype-grid" id="archetype-guide-grid"></div>
       </div>
 
       <div class="card">
@@ -6109,6 +6121,63 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     });
   }
 
+  const ARCHETYPE_DEFS = {
+    teams: {
+      title: "Team Style Archetypes",
+      sub: "Assigned in priority order from 0–100 5v5 team percentiles",
+      items: [
+        ["Complete Two-Way", "Strong offense (≥65th), strong defense (≥65th), and average-or-better goaltending (≥50th)."],
+        ["Volume Machine", "Elite offense (≥75th) and elite defense (≥75th) held back only by below-average goaltending (<50th)."],
+        ["Skater-Driven", "Strong skater play both ways (Off ≥65th & Def ≥65th) with sub-50th goaltending."],
+        ["Tight Defense + Goalie", "Strong defensive suppression (≥65th) backed by strong goaltending (≥70th)."],
+        ["Defense-First", "Strong defensive suppression (≥65th) paired with below-median 5v5 offense (<50th)."],
+        ["Run-and-Gun", "High-event offensive creation (≥65th) paired with porous defensive coverage (<40th)."],
+        ["Goalie-Carried", "Elite goaltending (≥75th) masking weak defensive suppression (<45th)."],
+        ["Leaky Coverage", "Bottom-quartile defense (≤25th) paired with below-median 5v5 offense (<50th)."],
+        ["Outplayed Both Ways", "Bottom-quartile overall skater strength (≤25th)."],
+        ["Balanced", "Near league-average mix across offense, defense, and goaltending without an extreme tilt."]
+      ]
+    },
+    forwards: {
+      title: "Forward Role Archetypes",
+      sub: "Scored against forward peers (0–100 5v5 percentiles, priority order)",
+      items: [
+        ["Two-Way Star", "Elite overall impact (≥80th) combined with strong defensive prevention (≥65th)."],
+        ["Net-Front Finisher", "Elite personal 2-second ML finishing threat and shot-opportunity share (≥80th Finishing)."],
+        ["Play Driver", "Elite 5v5 shot and dangerous-space creation for their line (≥80th Play Driving)."],
+        ["Shutdown Forward", "Elite defensive suppression and dangerous-ice denial (≥80th Defense)."],
+        ["Scoring Forward", "Above-average offensive impact (≥65th Finishing or Play Driving)."],
+        ["Depth Forward", "Bottom-six or depth role below the primary offensive and defensive tiers."]
+      ]
+    },
+    defensemen: {
+      title: "Defenseman Role Archetypes",
+      sub: "Scored against defenseman peers (0–100 5v5 percentiles, priority order)",
+      items: [
+        ["Elite Two-Way D", "Elite overall impact (≥80th) with strong play driving (≥65th) and defense (≥65th)."],
+        ["Shutdown Defender", "Elite defensive suppression and dangerous-ice denial (≥80th Defense)."],
+        ["Puck-Moving D", "Elite offensive transition, space creation, and play driving (≥80th Play Driving)."],
+        ["Steady Defender", "Reliable, above-average defensive suppression (≥60th Defense)."],
+        ["Depth Defender", "Bottom-pair or depth defender below the primary shutdown or puck-moving tiers."]
+      ]
+    }
+  };
+
+  function renderArchetypeGuide() {
+    const cfg = ARCHETYPE_DEFS[ovState.entity] || ARCHETYPE_DEFS.teams;
+    const titleEl = document.getElementById("archetype-guide-title");
+    const subEl = document.getElementById("archetype-guide-sub");
+    const gridEl = document.getElementById("archetype-guide-grid");
+    if (!titleEl || !subEl || !gridEl) return;
+    titleEl.textContent = cfg.title;
+    subEl.textContent = cfg.sub;
+    gridEl.innerHTML = cfg.items.map(([name, desc]) => `
+      <div class="archetype-item">
+        <div class="archetype-head"><span class="badge">${esc(name)}</span></div>
+        <div class="archetype-desc">${esc(desc)}</div>
+      </div>`).join("");
+  }
+
   function renderOverviewTab() {
     document.getElementById("overview-season-heading").textContent = `${S.label} NHL 5v5 Relative Strength`;
     if (S.isPending) {
@@ -6144,6 +6213,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     renderScoutingCard(rows);
     drawPowerMatrix(rows);
+    renderArchetypeGuide();
     renderStrengthTable(rows);
   }
 
