@@ -230,6 +230,7 @@ _STRENGTH_PLAYER_COLS: tuple[str, ...] = (
     "finishing_pct",
     "play_driving_pct",
     "defense_pct",
+    "individual_xG_per_60",
     "on_ice_gf_per_60",
     "on_ice_ga_per_60",
     "on_ice_xGF_per_60",
@@ -1153,6 +1154,8 @@ def _load_strength_bundle(
                     "n_skaters_qualified",
                     "n_forwards_qualified",
                     "n_defensemen_qualified",
+                    "confidence_tier_counts",
+                    "thresholds",
                     "team_style_badge_counts",
                     "runtime_seconds",
                 )
@@ -3220,10 +3223,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
             <div class="eq-block">Goaltending<sub>z</sub> = z(GSAx) &nbsp;|&nbsp; Finishing<sub>z</sub> = z(GF &minus; xGF) &nbsp;|&nbsp; Overall<sub>Skater, z</sub> = 0.50 &middot; Offense<sub>z</sub> + 0.50 &middot; Defense<sub>z</sub></div>
             <div class="eq-block">Overall<sub>Total, z</sub> = 0.40 &middot; Offense<sub>z</sub> + 0.40 &middot; Defense<sub>z</sub> + 0.15 &middot; Goaltending<sub>z</sub> + 0.05 &middot; Finishing<sub>z</sub></div>
           </li>
-          <li><strong>Skater Pillars (scored separately within Forwards <code>F</code> and Defensemen <code>D</code>; z-score moments &amp; empirical percentiles fit on qualified skaters <code>&ge;300m</code> &amp; <code>&ge;25g</code>, non-qualified <code>&ge;100m</code> mapped onto qualified peers via <code>searchsorted</code>):</strong>
-            <div class="eq-block">Finishing<sub>z</sub> = 0.60 &middot; z(O<sub>i</sub><sup>ML</sup>) + 0.40 &middot; z(O<sub>i,share</sub><sup>ML</sup>) &nbsp;|&nbsp; PlayDriving<sub>z</sub> = 0.40 &middot; z(On-Ice xGF/60) + 0.35 &middot; z(On-Ice O<sub>A</sub><sup>ML</sup>) + 0.25 &middot; z(B<sub>i</sub><sup>att</sup>)</div>
-            <div class="eq-block">Defense<sub>z</sub> = 0.50 &middot; [&minus;z(On-Ice xGA/60)] + 0.25 &middot; [&minus;z(On-Ice B<sub>A</sub><sup>IPW(c=0.03)</sup>)] + 0.25 &middot; z(B<sub>i</sub><sup>def</sup>)</div>
+          <li><strong>Skater Pillars (scored separately within Forwards <code>F</code> and Defensemen <code>D</code>; season-scaled qualification &amp; Empirical-Bayes shrinkage):</strong>
+            <div class="eq-block">Finishing<sub>z</sub> = 0.50 &middot; z(ixG/60) + 0.30 &middot; z(O<sub>i</sub><sup>ML,EB</sup>) + 0.20 &middot; z(O<sub>i,share</sub><sup>ML,EB</sup>) &nbsp;|&nbsp; PlayDriving<sub>z</sub> = 0.40 &middot; z(On-Ice xGF/60) + 0.35 &middot; z(On-Ice O<sub>A</sub><sup>ML,EB</sup>) + 0.25 &middot; z(B<sub>i</sub><sup>att,EB</sup>)</div>
+            <div class="eq-block">Defense<sub>z</sub> = 0.50 &middot; [&minus;z(On-Ice xGA/60)] + 0.25 &middot; [&minus;z(On-Ice B<sub>A</sub><sup>IPW(c=0.03),EB</sup>)] + 0.25 &middot; z(B<sub>i</sub><sup>def,EB</sup>)</div>
             <div class="eq-block">Forward Overall<sub>z</sub> = 0.35 &middot; Finishing<sub>z</sub> + 0.40 &middot; PlayDriving<sub>z</sub> + 0.25 &middot; Defense<sub>z</sub> &nbsp;|&nbsp; Defenseman Overall<sub>z</sub> = 0.10 &middot; Finishing<sub>z</sub> + 0.35 &middot; PlayDriving<sub>z</sub> + 0.55 &middot; Defense<sub>z</sub></div>
+            Goal-conditioned tracking inputs are shrunk toward the position-group qualified peer mean via <code>(n &middot; x + 15 &middot; &mu;<sub>prior</sub>) / (n + 15)</code> (<code>n<sub>GF</sub></code> for attacking, <code>n<sub>GA</sub></code> for defending; unconditional 5v5 <code>ixG/60</code>, <code>xGF/60</code>, and <code>xGA/60</code> are unshrunk). Every component and pillar z-score is winsorized to <code>[&minus;3.0, +3.0]</code> before combining. Full-season gates: <strong>High</strong> <code>&ge;500m</code>, <code>&ge;40g</code> total, <code>&ge;12</code> GF &amp; <code>&ge;12</code> GA; <strong>Qualified (Medium)</strong> <code>&ge;300m</code>, <code>&ge;25g</code> total, <code>&ge;8</code> GF &amp; <code>&ge;8</code> GA; <strong>All</strong> <code>&ge;100m</code>, scaled proportionally in partial seasons by <code>season_fraction = clip(max_team_TOI / 4000, 0.25, 1.0)</code> and mapped onto qualified peers via <code>searchsorted</code>.
           </li>
         </ul>
       </div>
@@ -3453,10 +3457,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div class="doc-card">
           <h3>Skater 5v5 Pillars (Scored Separately for Forwards vs. Defensemen)</h3>
           <ul>
-            <li><strong>Finishing Threat (60% / 40%):</strong> <strong>60%</strong> personal 2-second ML scoring opportunity + <strong>40%</strong> personal share of the team's on-ice opportunity (spotlights players who get open in dangerous triangles and act as the primary trigger).</li>
-            <li><strong>Play Driving &amp; Space (40% / 35% / 25%):</strong> <strong>40%</strong> on-ice <code>xGF/60</code> + <strong>35%</strong> on-ice team ML opportunity + <strong>25%</strong> personal dangerous space created off-puck.</li>
-            <li><strong>Defensive Prevention (50% / 25% / 25%):</strong> <strong>50%</strong> on-ice <code>xGA/60</code> (flipped) + <strong>25%</strong> context-adjusted opponent dangerous space allowed while on ice (flipped) + <strong>25%</strong> personal dangerous space controlled/denied by that defender.</li>
-            <li><strong>Position-Specific Overall:</strong> <em>Forwards</em> = <strong>35%</strong> Finishing / <strong>40%</strong> Play Driving / <strong>25%</strong> Defense. <em>Defensemen</em> = <strong>10%</strong> Finishing / <strong>35%</strong> Play Driving / <strong>55%</strong> Defense.</li>
+            <li><strong>Finishing Threat (50% / 30% / 20%):</strong> <strong>50%</strong> all-play 5v5 individual expected goals per 60 minutes (<code>ixG/60</code>) + <strong>30%</strong> Empirical-Bayes-shrunk (<code>k = 15</code>) personal 2-second ML scoring opportunity + <strong>20%</strong> shrunk personal share of the team's on-ice opportunity (balances full-sample 5v5 shooting danger with high-leverage goal-clip timing; falls back to 60%/40% if <code>ixG/60</code> is unavailable).</li>
+            <li><strong>Play Driving &amp; Space (40% / 35% / 25%):</strong> <strong>40%</strong> on-ice <code>xGF/60</code> + <strong>35%</strong> EB-shrunk on-ice team ML opportunity + <strong>25%</strong> EB-shrunk personal dangerous space created off-puck (<code>k = 15</code>).</li>
+            <li><strong>Defensive Prevention (50% / 25% / 25%):</strong> <strong>50%</strong> on-ice <code>xGA/60</code> (flipped) + <strong>25%</strong> EB-shrunk context-adjusted opponent dangerous space allowed while on ice (flipped) + <strong>25%</strong> EB-shrunk personal dangerous space controlled/denied by that defender (<code>k = 15</code>).</li>
+            <li><strong>Position-Specific Overall &amp; Outlier Guardrails:</strong> <em>Forwards</em> = <strong>35%</strong> Finishing / <strong>40%</strong> Play Driving / <strong>25%</strong> Defense. <em>Defensemen</em> = <strong>10%</strong> Finishing / <strong>35%</strong> Play Driving / <strong>55%</strong> Defense. Every component and pillar z-score is capped at <code>[&minus;3, +3]</code> so one noisy outlier stat cannot hijack an overall rating.</li>
           </ul>
         </div>
       </div>
@@ -3491,7 +3495,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div class="doc-card">
           <h3>Confidence Pills &amp; Full-Season vs. Early-Season Swings</h3>
           <ul>
-            <li><strong>Skater Confidence Pills:</strong> <span class="badge conf-high">High</span> = &ge;500 5v5 min &amp; &ge;40 tracked goals; <span class="badge conf-medium">Medium</span> = &ge;300 min &amp; &ge;25 goals (qualified); <span class="badge conf-low">Low</span> = 100–299 min or &lt;25 goals (high small-sample noise; scored against qualified peers without distorting league averages).</li>
+            <li><strong>Skater Confidence Pills (Season-Scaled + Two-Way Goal Minimums):</strong> Full-season gates (<code>82 GP</code>, e.g. 2024–25): <span class="badge conf-high">High</span> = &ge;500 5v5 min, &ge;40 total goals, and &ge;12 GF &amp; &ge;12 GA; <span class="badge conf-medium">Medium</span> = &ge;300 min, &ge;25 total goals, and &ge;8 GF &amp; &ge;8 GA (qualified); <span class="badge conf-low">Low</span> = down to &ge;100 min or below goal gates. Partial seasons scale proportionally with team 5v5 TOI (e.g. 2026–27 uses &ge;200m / &ge;17g / &ge;5 per side for High, &ge;125m / &ge;11g / &ge;3 per side for Medium, &ge;40m for All). Goal-conditioned metrics are Empirical-Bayes shrunk (<code>k = 15</code>) toward position peers and z-scores are capped at <code>[&minus;3, +3]</code> so tiny samples cannot dominate leaderboards.</li>
             <li><strong>Team Confidence Pills:</strong> <span class="badge conf-high">High</span> requires minimum goal support for &amp; against plus &ge;60% clip coverage; <span class="badge conf-medium">Medium</span> = &ge;1 role supported &amp; &ge;40% coverage; else <span class="badge conf-low">Low</span>.</li>
             <li><strong>2024–25 (82 GP) vs. 2026–27 (~32 GP):</strong> In a 30-to-34-game sample, <strong>Finishing (<code>GF &minus; xGF</code>)</strong> and <strong>Goaltending (<code>GSAx</code>)</strong> swing wildly on a handful of hot or cold shooting/save nights, whereas skating/shot-generation volume (<code>xGF/60</code>, <code>xGA/60</code>) stabilizes much sooner.</li>
           </ul>
@@ -6191,6 +6195,29 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (!avail) return;
 
     const isTeams = ovState.entity === "teams";
+    const th = S.season.strength?.summary?.thresholds || {};
+    const hToi = th.high_toi_min ?? 500;
+    const hGoals = th.high_goals_total ?? 40;
+    const hSide = th.high_goals_side ?? 12;
+    const qToi = th.qual_toi_min ?? 300;
+    const qGoals = th.qual_goals_total ?? 25;
+    const qSide = th.qual_goals_side ?? 8;
+    const mToi = th.min_include_toi ?? 100;
+    const btnHigh = document.querySelector('#overview-conf-btns button[data-conf="high"]');
+    const btnQual = document.querySelector('#overview-conf-btns button[data-conf="qualified"]');
+    const btnAll = document.querySelector('#overview-conf-btns button[data-conf="all"]');
+    if (btnHigh) {
+      btnHigh.textContent = `High Confidence (\u2265${hToi}m & \u2265${hGoals}g)`;
+      btnHigh.title = `\u2265${hToi}m 5v5 TOI, \u2265${hGoals} total goals, and \u2265${hSide} GF & \u2265${hSide} GA`;
+    }
+    if (btnQual) {
+      btnQual.textContent = `Qualified (\u2265${qToi}m & \u2265${qGoals}g)`;
+      btnQual.title = `\u2265${qToi}m 5v5 TOI, \u2265${qGoals} total goals, and \u2265${qSide} GF & \u2265${qSide} GA`;
+    }
+    if (btnAll) {
+      btnAll.textContent = `All (\u2265${mToi}m)`;
+      btnAll.title = `All skaters with \u2265${mToi}m 5v5 TOI`;
+    }
     document.getElementById("btn-entity-teams").textContent = `Teams (${S.strengthTeams.length})`;
     document.getElementById("overview-team-ctx-wrap").style.display = isTeams ? "flex" : "none";
     document.getElementById("overview-team-search-wrap").style.display = isTeams ? "flex" : "none";

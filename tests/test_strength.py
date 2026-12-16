@@ -10,8 +10,11 @@ import pandas as pd
 import pytest
 
 from ice_control.aggregation.strength import (
+    _eb_shrink,
+    _load_individual_xg_5v5,
     build_player_strength_5v5,
     build_team_strength_5v5,
+    compute_player_thresholds,
     map_to_empirical_percentile,
     percentile_rank_0_100,
     weighted_z_blend,
@@ -373,6 +376,10 @@ def test_full_season_strength_artifacts_sanity() -> None:
     # Finishing can be NaN only if a qualified player had 0 attacking goals; finite entries stay in [0, 100].
     fin_valid = qual["finishing_pct"].dropna()
     assert ((fin_valid >= 0.0) & (fin_valid <= 100.0)).all()
+    assert "individual_xG_per_60" in player_df.columns
+    for z_col in ("finishing_z", "play_driving_z", "defense_z"):
+        z_vals = player_df[z_col].dropna()
+        assert ((z_vals >= -3.0) & (z_vals <= 3.0)).all()
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert summary["n_teams"] == 32
@@ -381,3 +388,114 @@ def test_full_season_strength_artifacts_sanity() -> None:
     assert len(summary["top_5_qualified_forwards"]) == 5
     assert len(summary["top_5_qualified_defensemen"]) == 5
     assert summary["carolina_check"]["team_abbrev"] == "CAR"
+    assert summary["thresholds"]["season_fraction"] == 1.0
+    assert summary["thresholds"]["high_toi_min"] == 500
+
+
+def test_eb_shrink_winsorization_side_gating_and_ixg_blending(tmp_path: Path) -> None:
+    """Verify EB shrinkage, [-3, +3] winsorization, side goal gating, and ixG/60 blend."""
+    # 1. _eb_shrink direct behavior
+    shrunk = _eb_shrink(pd.Series([0.10, np.nan]), pd.Series([15.0, 5.0]), prior_mean=0.02, k=15.0)
+    assert np.isclose(shrunk.iloc[0], (15.0 * 0.10 + 15.0 * 0.02) / 30.0)
+    assert np.isclose(shrunk.iloc[1], 0.02)
+    all_nan = _eb_shrink(pd.Series([np.nan, np.nan]), pd.Series([5.0, 10.0]), prior_mean=0.02)
+    assert all_nan.isna().all()
+
+    # 2. Season-scaled thresholds
+    th_partial = compute_player_thresholds(
+        pd.DataFrame({"stratum": ["5v5_goalies"], "toi_5v5_min": [1680.0]})
+    )
+    assert np.isclose(th_partial["season_fraction"], 0.42)
+    assert th_partial["high_toi_min"] == 200
+    assert th_partial["qual_toi_min"] == 125
+    assert th_partial["min_include_toi"] == 40
+
+    # 3. Synthetic cohort with:
+    # - 15 baseline qualified F so an extreme outlier F gets z > 3 before winsorization
+    # - 1 one-sided F (30 GF, 4 GA -> fails full-season n_goals_against >= 8!)
+    # - 1 small-GF F (5 GF, 15 GA -> shrunk strongly toward peer prior)
+    # - 1 zero-shot F with 5v5 TOI -> individual_xG_per_60 == 0.0
+    ps_rows, pa_rows, pml_rows, pw_rows = [], [], [], []
+    shots_rows = []
+    for idx in range(15):
+        pid = 500 + idx
+        val_o = 0.010 + idx * 0.0005
+        val_sh = 0.12 + idx * 0.003
+        xgf = 2.4 + idx * 0.03
+        xga = 2.4 - idx * 0.02
+        ps_rows.extend([
+            {"player_id": pid, "player_name": f"Peer {idx}", "position_code": "C", "is_goalie": False, "team_id": 12, "role": "attacking_buildup", "stratum": "5v5_goalies", "n_goals": 25, "B_i_shootable_oz_mean": 0.005 + idx * 0.0001, "O_i_heur_mean": val_o},
+            {"player_id": pid, "player_name": f"Peer {idx}", "position_code": "C", "is_goalie": False, "team_id": 12, "role": "defending_buildup", "stratum": "5v5_goalies", "n_goals": 25, "B_i_shootable_oz_mean": 0.006, "O_i_heur_mean": np.nan},
+        ])
+        pa_rows.extend([
+            {"player_id": pid, "player_name": f"Peer {idx}", "position_code": "C", "is_goalie": False, "team_id": 12, "role": "attacking_buildup", "toi_5v5_min": 600.0, "on_ice_xG_per_60": xgf},
+            {"player_id": pid, "player_name": f"Peer {idx}", "position_code": "C", "is_goalie": False, "team_id": 12, "role": "defending_buildup", "toi_5v5_min": 600.0, "on_ice_xG_per_60": xga},
+        ])
+        pml_rows.append({"player_id": pid, "player_name": f"Peer {idx}", "position_code": "C", "is_goalie": False, "team_id": 12, "role": "attacking_buildup", "stratum": "5v5_goalies", "O_i_ml_mean": val_o, "O_i_ml_share_mean": val_sh, "on_ice_O_attack_ml_mean": 0.080, "O_i_heur_mean": val_o, "O_i_heur_share_mean": val_sh})
+        pw_rows.extend([
+            {"player_id": pid, "player_name": f"Peer {idx}", "position_code": "C", "is_goalie": False, "team_id": 12, "role": "attacking_buildup", "stratum": "5v5_goalies", "ess_ipw_c03": 18.0, "on_ice_B_attack_ipw_c03": 0.024},
+            {"player_id": pid, "player_name": f"Peer {idx}", "position_code": "C", "is_goalie": False, "team_id": 12, "role": "defending_buildup", "stratum": "5v5_goalies", "ess_ipw_c03": 18.0, "on_ice_B_attack_ipw_c03": 0.023 + idx * 0.0001},
+        ])
+        shots_rows.append({"stratum": "5v5_goalies", "xg": 5.0 + idx * 0.2, "shooting_player_id": pid, "shooting_team_id": 12})
+
+    # Extreme outlier qualified F (pid 901): huge O_i_ml, O_i_ml_share, and ixG -> triggers [-3, +3] clip
+    # One-sided F (pid 902): 30 GF, 4 GA, 550 min -> total 34 >= 25, but GA 4 < 8 -> NOT qualified (Low)
+    # Zero-shot low-GF F (pid 903): 5 GF, 15 GA, 350 min, 0 shots in shot_attempts -> ixG/60 == 0.0, shrunk O_i
+    specials = [
+        (901, "Outlier Star", 600.0, 40, 20, 0.250, 0.90, 9.0, 2.0, 25.0),
+        (902, "One Sided", 550.0, 30, 4, 0.020, 0.20, 2.8, 2.5, 6.0),
+        (903, "Zero Shot", 350.0, 5, 15, 0.060, 0.50, 2.4, 2.5, None),
+    ]
+    for pid, name, toi, gf_n, ga_n, oml, osh, xgf, xga, tot_xg in specials:
+        ps_rows.extend([
+            {"player_id": pid, "player_name": name, "position_code": "L", "is_goalie": False, "team_id": 12, "role": "attacking_buildup", "stratum": "5v5_goalies", "n_goals": gf_n, "B_i_shootable_oz_mean": 0.006, "O_i_heur_mean": oml},
+            {"player_id": pid, "player_name": name, "position_code": "L", "is_goalie": False, "team_id": 12, "role": "defending_buildup", "stratum": "5v5_goalies", "n_goals": ga_n, "B_i_shootable_oz_mean": 0.006, "O_i_heur_mean": np.nan},
+        ])
+        pa_rows.extend([
+            {"player_id": pid, "player_name": name, "position_code": "L", "is_goalie": False, "team_id": 12, "role": "attacking_buildup", "toi_5v5_min": toi, "on_ice_xG_per_60": xgf},
+            {"player_id": pid, "player_name": name, "position_code": "L", "is_goalie": False, "team_id": 12, "role": "defending_buildup", "toi_5v5_min": toi, "on_ice_xG_per_60": xga},
+        ])
+        pml_rows.append({"player_id": pid, "player_name": name, "position_code": "L", "is_goalie": False, "team_id": 12, "role": "attacking_buildup", "stratum": "5v5_goalies", "O_i_ml_mean": oml, "O_i_ml_share_mean": osh, "on_ice_O_attack_ml_mean": 0.085, "O_i_heur_mean": oml, "O_i_heur_share_mean": osh})
+        pw_rows.extend([
+            {"player_id": pid, "player_name": name, "position_code": "L", "is_goalie": False, "team_id": 12, "role": "attacking_buildup", "stratum": "5v5_goalies", "ess_ipw_c03": 15.0, "on_ice_B_attack_ipw_c03": 0.024},
+            {"player_id": pid, "player_name": name, "position_code": "L", "is_goalie": False, "team_id": 12, "role": "defending_buildup", "stratum": "5v5_goalies", "ess_ipw_c03": 15.0, "on_ice_B_attack_ipw_c03": 0.0235},
+        ])
+        if tot_xg is not None:
+            shots_rows.append({"stratum": "5v5_goalies", "xg": tot_xg, "shooting_player_id": pid, "shooting_team_id": 12})
+
+    # Write shot_attempts_scored.parquet in tmp_path
+    pd.DataFrame(shots_rows).to_parquet(tmp_path / "shot_attempts_scored.parquet", index=False)
+    ixg_loaded = _load_individual_xg_5v5(tmp_path)
+    assert ixg_loaded is not None
+    assert len(ixg_loaded) == 17  # 15 peers + 901 + 902 (903 took 0 shots)
+
+    out = build_player_strength_5v5(
+        pd.DataFrame(ps_rows),
+        pd.DataFrame(pa_rows),
+        pd.DataFrame(pml_rows),
+        pd.DataFrame(pw_rows),
+        allplay_dir=tmp_path,
+    )
+    by_id = out.set_index("player_id")
+    # Winsorization caps Outlier Star pillar z-scores at <= 3.0
+    assert by_id.loc[901, "finishing_z"] <= 3.0
+    assert by_id.loc[901, "play_driving_z"] <= 3.0
+    assert by_id.loc[901, "defense_z"] <= 3.0
+    # One-sided player (30 GF, 4 GA) fails side minimum -> not qualified & Low confidence
+    assert not bool(by_id.loc[902, "is_qualified"])
+    assert by_id.loc[902, "confidence_tier"] == "Low"
+    # Zero-shot player gets individual_xG_per_60 == 0.0 and shrinks below Outlier despite raw O_i_ml=0.060
+    assert np.isclose(by_id.loc[903, "individual_xG_per_60"], 0.0)
+    assert by_id.loc[903, "finishing_z"] < by_id.loc[901, "finishing_z"]
+    # When allplay_dir has no shot_attempts_scored.parquet, individual_xG_per_60 is NaN and 60/40 fallback runs
+    empty_dir = tmp_path / "no_shots"
+    empty_dir.mkdir()
+    out_no_shots = build_player_strength_5v5(
+        pd.DataFrame(ps_rows),
+        pd.DataFrame(pa_rows),
+        pd.DataFrame(pml_rows),
+        pd.DataFrame(pw_rows),
+        allplay_dir=empty_dir,
+    )
+    assert out_no_shots["individual_xG_per_60"].isna().all()
+    assert np.isfinite(out_no_shots["finishing_z"]).all()

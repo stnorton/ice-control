@@ -13,6 +13,7 @@ rating layer where:
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -646,6 +647,117 @@ def _build_player_blurb(row: pd.Series) -> str:
     return first + second
 
 
+def _load_individual_xg_5v5(allplay_dir: Path | None) -> pd.DataFrame | None:
+    """Load 5v5_goalies individual all-play xG totals from ``shot_attempts_scored.parquet``."""
+    if allplay_dir is None:
+        return None
+    shots_path = Path(allplay_dir) / "shot_attempts_scored.parquet"
+    if not shots_path.exists():
+        return None
+    df = pd.read_parquet(shots_path)
+    if df.empty or "stratum" not in df.columns or "xg" not in df.columns:
+        return pd.DataFrame(
+            columns=["player_id", "team_id", "individual_xG_total_5v5", "individual_shots_5v5"]
+        )
+    xg = pd.to_numeric(df["xg"], errors="coerce")
+    mask = (
+        (df["stratum"] == TARGET_STRATUM)
+        & np.isfinite(xg)
+        & df["shooting_player_id"].notna()
+        & df["shooting_team_id"].notna()
+    )
+    sub = df.loc[mask, ["shooting_player_id", "shooting_team_id"]].copy()
+    sub["xg"] = xg.loc[mask].to_numpy(dtype=np.float64)
+    if sub.empty:
+        return pd.DataFrame(
+            columns=["player_id", "team_id", "individual_xG_total_5v5", "individual_shots_5v5"]
+        )
+    sub["player_id"] = pd.to_numeric(sub["shooting_player_id"], errors="coerce").astype("Int64")
+    sub["team_id"] = pd.to_numeric(sub["shooting_team_id"], errors="coerce").astype("Int64")
+    sub = sub.dropna(subset=["player_id", "team_id"]).copy()
+    sub["player_id"] = sub["player_id"].astype(int)
+    sub["team_id"] = sub["team_id"].astype(int)
+    return sub.groupby(["player_id", "team_id"], as_index=False).agg(
+        individual_xG_total_5v5=("xg", "sum"),
+        individual_shots_5v5=("xg", "count"),
+    )
+
+
+def _eb_shrink(
+    values: pd.Series,
+    counts: pd.Series,
+    prior_mean: float,
+    k: float = 15.0,
+) -> pd.Series:
+    """Apply Empirical-Bayes shrinkage ``(n * values + k * prior_mean) / (n + k)``."""
+    arr = _finite_float_array(values)
+    finite = np.isfinite(arr)
+    if not np.any(finite) or not np.isfinite(prior_mean):
+        return pd.Series(np.nan, index=values.index, dtype=np.float64)
+    n = (
+        pd.to_numeric(counts, errors="coerce")
+        .reindex(values.index)
+        .fillna(0.0)
+        .clip(lower=0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    out = np.full(arr.shape, float(prior_mean), dtype=np.float64)
+    out[finite] = (n[finite] * arr[finite] + float(k) * float(prior_mean)) / (
+        n[finite] + float(k)
+    )
+    return pd.Series(out, index=values.index, dtype=np.float64)
+
+
+def _qualified_prior_mean(values: pd.Series, q_mask: pd.Series) -> float:
+    """Compute finite mean on ``q_mask`` peers (falling back to all finite rows)."""
+    arr = _finite_float_array(values)
+    finite = np.isfinite(arr)
+    if not np.any(finite):
+        return float("nan")
+    q_arr = q_mask.reindex(values.index).fillna(False).to_numpy(dtype=bool)
+    q_finite = finite & q_arr
+    if np.any(q_finite):
+        return float(np.mean(arr[q_finite]))
+    return float(np.mean(arr[finite]))
+
+
+def compute_player_thresholds(
+    team_allplay_5v5: pd.DataFrame | None = None,
+    *,
+    season_fraction: float | None = None,
+) -> dict[str, Any]:
+    """Compute season-scaled skater qualification and confidence thresholds."""
+    max_team_toi: float | None = None
+    if season_fraction is not None:
+        sf = float(np.clip(float(season_fraction), 0.25, 1.0))
+    elif (
+        team_allplay_5v5 is not None
+        and not team_allplay_5v5.empty
+        and "toi_5v5_min" in team_allplay_5v5.columns
+    ):
+        ta = _filter_5v5_stratum(team_allplay_5v5)
+        max_toi_val = pd.to_numeric(ta["toi_5v5_min"], errors="coerce").max()
+        if pd.notna(max_toi_val) and np.isfinite(float(max_toi_val)):
+            max_team_toi = float(max_toi_val)
+            sf = float(np.clip(max_team_toi / 4000.0, 0.25, 1.0))
+        else:
+            sf = 1.0
+    else:
+        sf = 1.0
+
+    return {
+        "season_fraction": round(sf, 4),
+        "max_team_toi_5v5_min": round(max_team_toi, 1) if max_team_toi is not None else None,
+        "high_toi_min": max(125, int(round(500.0 * sf / 25.0) * 25)),
+        "high_goals_total": max(10, int(round(40.0 * sf))),
+        "high_goals_side": max(4, int(round(12.0 * sf))),
+        "qual_toi_min": max(75, int(round(300.0 * sf / 25.0) * 25)),
+        "qual_goals_total": max(6, int(round(25.0 * sf))),
+        "qual_goals_side": max(3, int(round(8.0 * sf))),
+        "min_include_toi": max(40, int(round(100.0 * sf / 10.0) * 10)),
+    }
+
+
 def _filter_non_goalies(df: pd.DataFrame) -> pd.DataFrame:
     """Filter out goalies using ``is_goalie`` and ``position_code`` when available."""
     mask = pd.Series(True, index=df.index, dtype=bool)
@@ -674,23 +786,67 @@ def build_player_strength_5v5(
     player_ml_summary: pd.DataFrame,
     player_weighted_comparison: pd.DataFrame,
     *,
+    team_allplay_5v5: pd.DataFrame | None = None,
+    individual_xg_5v5: pd.DataFrame | None = None,
+    allplay_dir: Path | None = None,
+    season_fraction: float | None = None,
     team_abbrevs: dict[int, str] | None = None,
-    min_toi_min: float = 100.0,
-    qualified_toi_min: float = 300.0,
-    qualified_goals_min: int = 25,
-    high_toi_min: float = 500.0,
-    high_goals_min: int = 40,
+    min_toi_min: float | None = None,
+    qualified_toi_min: float | None = None,
+    qualified_goals_min: int | None = None,
+    qualified_goals_side_min: int | None = None,
+    high_toi_min: float | None = None,
+    high_goals_min: int | None = None,
+    high_goals_side_min: int | None = None,
+    eb_k: float = 15.0,
 ) -> pd.DataFrame:
     """Build 1-row-per-``(player_id, team_id)`` 0-100 5v5 relative strength ratings.
 
     Excludes goalies, retains separate rows per team tenure for traded players,
+    applies Empirical-Bayes shrinkage (``k = 15``) to goal-conditioned tracking
+    metrics, winsorizes component and pillar z-scores to ``[-3.0, +3.0]``,
     fits z-score moments strictly on ``is_qualified`` skaters separately within
     Forwards (``F``) and Defensemen (``D``), and maps all skaters with
-    ``toi_5v5_min >= min_toi_min`` onto the 0-100 empirical peer distribution.
+    ``toi_5v5_min >= min_include_toi`` onto the 0-100 empirical peer distribution.
     """
     abbrevs = dict(DEFAULT_NHL_TEAM_ABBREVS)
     if team_abbrevs:
         abbrevs.update({int(k): str(v) for k, v in team_abbrevs.items()})
+
+    if team_allplay_5v5 is None and allplay_dir is not None:
+        team_ap_path = Path(allplay_dir) / "team_allplay_5v5.parquet"
+        if team_ap_path.exists():
+            team_allplay_5v5 = pd.read_parquet(team_ap_path)
+
+    if individual_xg_5v5 is None and allplay_dir is not None:
+        individual_xg_5v5 = _load_individual_xg_5v5(allplay_dir)
+
+    thresholds = compute_player_thresholds(
+        team_allplay_5v5,
+        season_fraction=season_fraction,
+    )
+    if min_toi_min is not None:
+        thresholds["min_include_toi"] = int(round(float(min_toi_min)))
+    if qualified_toi_min is not None:
+        thresholds["qual_toi_min"] = int(round(float(qualified_toi_min)))
+    if qualified_goals_min is not None:
+        thresholds["qual_goals_total"] = int(qualified_goals_min)
+    if qualified_goals_side_min is not None:
+        thresholds["qual_goals_side"] = int(qualified_goals_side_min)
+    if high_toi_min is not None:
+        thresholds["high_toi_min"] = int(round(float(high_toi_min)))
+    if high_goals_min is not None:
+        thresholds["high_goals_total"] = int(high_goals_min)
+    if high_goals_side_min is not None:
+        thresholds["high_goals_side"] = int(high_goals_side_min)
+
+    min_include_toi = float(thresholds["min_include_toi"])
+    qual_toi = float(thresholds["qual_toi_min"])
+    qual_goals_total = int(thresholds["qual_goals_total"])
+    qual_goals_side = int(thresholds["qual_goals_side"])
+    high_toi = float(thresholds["high_toi_min"])
+    high_goals_total = int(thresholds["high_goals_total"])
+    high_goals_side = int(thresholds["high_goals_side"])
 
     ps = _filter_non_goalies(_filter_5v5_stratum(player_summary))
     pa = _filter_non_goalies(_filter_5v5_stratum(player_allplay_5v5))
@@ -700,7 +856,7 @@ def build_player_strength_5v5(
     att_pa = _index_player_role(
         pa,
         "attacking_buildup",
-        ["player_name", "position_code", "toi_5v5_min", "on_ice_xG_per_60"],
+        ["player_name", "position_code", "toi_5v5_min", "on_ice_xG_per_60", "individual_xG_per_60"],
     )
     def_pa = _index_player_role(
         pa,
@@ -773,8 +929,8 @@ def build_player_strength_5v5(
         errors="coerce",
     )
 
-    # Filter early to qualifying TOI universe (>= 100 min by default).
-    base = base[base["toi_5v5_min"].fillna(0.0) >= float(min_toi_min)].copy()
+    # Filter early to qualifying TOI universe (>= min_include_toi).
+    base = base[base["toi_5v5_min"].fillna(0.0) >= min_include_toi].copy()
     if base.empty:
         return pd.DataFrame()
 
@@ -808,15 +964,46 @@ def build_player_strength_5v5(
     base["ess_att"] = _reindexed(att_pw, "ess_ipw_c03")
     base["ess_def"] = _reindexed(def_pw, "ess_ipw_c03")
 
-    base["is_qualified"] = (base["toi_5v5_min"] >= float(qualified_toi_min)) & (
-        base["n_goals_total"] >= int(qualified_goals_min)
+    base["is_qualified"] = (
+        (base["toi_5v5_min"] >= qual_toi)
+        & (base["n_goals_total"] >= qual_goals_total)
+        & (base["n_goals_for"] >= qual_goals_side)
+        & (base["n_goals_against"] >= qual_goals_side)
     )
-    is_high = (base["toi_5v5_min"] >= float(high_toi_min)) & (
-        base["n_goals_total"] >= int(high_goals_min)
+    is_high = (
+        base["is_qualified"]
+        & (base["toi_5v5_min"] >= high_toi)
+        & (base["n_goals_total"] >= high_goals_total)
+        & (base["n_goals_for"] >= high_goals_side)
+        & (base["n_goals_against"] >= high_goals_side)
     )
     base["confidence_tier"] = np.where(
         is_high, "High", np.where(base["is_qualified"], "Medium", "Low")
     )
+
+    if individual_xg_5v5 is not None:
+        if individual_xg_5v5.empty:
+            att_ixg_total = pd.Series(0.0, index=att_pa.index, dtype=np.float64)
+        else:
+            ixg_idx = (
+                individual_xg_5v5.drop_duplicates(subset=["player_id", "team_id"])
+                .set_index(["player_id", "team_id"])
+            )
+            att_ixg_total = pd.to_numeric(
+                ixg_idx["individual_xG_total_5v5"].reindex(att_pa.index),
+                errors="coerce",
+            ).fillna(0.0)
+        att_toi = pd.to_numeric(att_pa["toi_5v5_min"], errors="coerce")
+        att_pa["individual_xG_per_60"] = np.where(
+            att_toi > 0.0,
+            att_ixg_total.to_numpy(dtype=np.float64) * 60.0 / att_toi.to_numpy(dtype=np.float64),
+            np.nan,
+        )
+        base["individual_xG_per_60"] = _reindexed(att_pa, "individual_xG_per_60")
+    elif "individual_xG_per_60" in att_pa.columns:
+        base["individual_xG_per_60"] = _reindexed(att_pa, "individual_xG_per_60")
+    else:
+        base["individual_xG_per_60"] = np.nan
 
     # Raw input signals on unified tenure row.
     base["O_i_ml_mean"] = _reindexed(att_ml, "O_i_ml_mean")
@@ -854,46 +1041,82 @@ def build_player_strength_5v5(
         sub = base.loc[pos_mask].copy()
         q_mask = sub["is_qualified"]
 
-        # Finishing Threat: 60% O_i_ml_mean + 40% O_i_ml_share_mean (fallback to O_i_heur_mean).
-        z_ml_o = zscore_series(sub["O_i_ml_mean"], fit_mask=q_mask)
-        z_heur_o = zscore_series(sub["O_i_heur_mean"], fit_mask=q_mask)
-        z_ml_share = zscore_series(sub["O_i_ml_share_mean"], fit_mask=q_mask)
-        z_heur_share = zscore_series(sub["O_i_heur_share_mean"], fit_mask=q_mask)
+        def _shrink_col(col_name: str, count_col: str) -> pd.Series:
+            prior = _qualified_prior_mean(sub[col_name], q_mask)
+            return _eb_shrink(sub[col_name], sub[count_col], prior, k=eb_k)
 
-        fin_terms = pd.DataFrame(
+        # EB-shrink goal-conditioned tracking metrics before z-scoring (do NOT shrink all-play xG/60 rates).
+        o_ml_eb = _shrink_col("O_i_ml_mean", "n_goals_for")
+        o_share_eb = _shrink_col("O_i_ml_share_mean", "n_goals_for")
+        o_heur_eb = _shrink_col("O_i_heur_mean", "n_goals_for")
+        o_heur_share_eb = _shrink_col("O_i_heur_share_mean", "n_goals_for")
+        on_ice_o_ml_eb = _shrink_col("on_ice_O_attack_ml_mean", "n_goals_for")
+        b_att_eb = _shrink_col("B_i_shootable_oz_att", "n_goals_for")
+        ipw_def_eb = _shrink_col("on_ice_B_attack_ipw_c03_def", "n_goals_against")
+        b_def_eb = _shrink_col("B_i_shootable_oz_def", "n_goals_against")
+
+        # Finishing Threat: 50% ixG/60 + 30% O_i_ml_eb + 20% O_i_ml_share_eb
+        # (falls back to 60% O_i_ml_eb + 40% O_i_ml_share_eb when ixG/60 is unavailable,
+        # and to heuristic O_i when ML columns are missing).
+        z_ixg = zscore_series(sub["individual_xG_per_60"], fit_mask=q_mask).clip(-3.0, 3.0)
+        z_ml_o = zscore_series(o_ml_eb, fit_mask=q_mask).clip(-3.0, 3.0)
+        z_heur_o = zscore_series(o_heur_eb, fit_mask=q_mask).clip(-3.0, 3.0)
+        z_ml_share = zscore_series(o_share_eb, fit_mask=q_mask).clip(-3.0, 3.0)
+        z_heur_share = zscore_series(o_heur_share_eb, fit_mask=q_mask).clip(-3.0, 3.0)
+
+        o_primary_z = z_ml_o.combine_first(z_heur_o)
+        o_share_z = z_ml_share.combine_first(z_heur_share)
+        if z_ixg.notna().any():
+            fin_terms = pd.DataFrame(
+                {"ixg_z": z_ixg, "o_primary_z": o_primary_z, "o_share_z": o_share_z},
+                index=sub.index,
+            )
+            fin_weights = {
+                "ixg_z": (0.50, False),
+                "o_primary_z": (0.30, False),
+                "o_share_z": (0.20, False),
+            }
+        else:
+            fin_terms = pd.DataFrame(
+                {"o_primary_z": o_primary_z, "o_share_z": o_share_z},
+                index=sub.index,
+            )
+            fin_weights = {"o_primary_z": (0.60, False), "o_share_z": (0.40, False)}
+        fin_z = _renormalized_blend(fin_terms, fin_weights, standardize=False).clip(-3.0, 3.0)
+
+        # Play Driving & Space: 40% on_ice_xGF_per_60 + 35% on_ice_O_attack_ml_eb + 25% B_att_eb.
+        pd_terms = pd.DataFrame(
             {
-                "o_primary_z": z_ml_o.combine_first(z_heur_o),
-                "o_share_z": z_ml_share.combine_first(z_heur_share),
+                "xgf60_z": zscore_series(sub["on_ice_xGF_per_60"], fit_mask=q_mask).clip(-3.0, 3.0),
+                "oice_ml_z": zscore_series(on_ice_o_ml_eb, fit_mask=q_mask).clip(-3.0, 3.0),
+                "b_att_z": zscore_series(b_att_eb, fit_mask=q_mask).clip(-3.0, 3.0),
             },
             index=sub.index,
         )
-        fin_z = _renormalized_blend(
-            fin_terms,
-            {"o_primary_z": (0.60, False), "o_share_z": (0.40, False)},
+        pd_z = _renormalized_blend(
+            pd_terms,
+            {"xgf60_z": (0.40, False), "oice_ml_z": (0.35, False), "b_att_z": (0.25, False)},
             standardize=False,
-        )
+        ).clip(-3.0, 3.0)
 
-        # Play Driving & Space: 40% on_ice_xGF_per_60 + 35% on_ice_O_attack_ml_mean + 25% B_att.
-        pd_z = weighted_z_blend(
-            sub,
+        # Defensive Prevention: 50% on_ice_xGA_per_60 (inv) + 25% ipw_def_eb (inv) + 25% B_def_eb.
+        def_terms = pd.DataFrame(
             {
-                "on_ice_xGF_per_60": (0.40, False),
-                "on_ice_O_attack_ml_mean": (0.35, False),
-                "B_i_shootable_oz_att": (0.25, False),
+                "xga60_z": zscore_series(
+                    sub["on_ice_xGA_per_60"], invert=True, fit_mask=q_mask
+                ).clip(-3.0, 3.0),
+                "ipw_def_z": zscore_series(ipw_def_eb, invert=True, fit_mask=q_mask).clip(
+                    -3.0, 3.0
+                ),
+                "b_def_z": zscore_series(b_def_eb, fit_mask=q_mask).clip(-3.0, 3.0),
             },
-            fit_mask=q_mask,
+            index=sub.index,
         )
-
-        # Defensive Prevention: 50% on_ice_xGA_per_60 (inv) + 25% ipw_def (inv) + 25% B_def.
-        def_z = weighted_z_blend(
-            sub,
-            {
-                "on_ice_xGA_per_60": (0.50, True),
-                "on_ice_B_attack_ipw_c03_def": (0.25, True),
-                "B_i_shootable_oz_def": (0.25, False),
-            },
-            fit_mask=q_mask,
-        )
+        def_z = _renormalized_blend(
+            def_terms,
+            {"xga60_z": (0.50, False), "ipw_def_z": (0.25, False), "b_def_z": (0.25, False)},
+            standardize=False,
+        ).clip(-3.0, 3.0)
 
         pillar_df = pd.DataFrame(
             {"finishing_z": fin_z, "play_driving_z": pd_z, "defense_z": def_z},
@@ -962,6 +1185,7 @@ def build_player_strength_5v5(
         "O_i_ml_mean",
         "O_i_ml_share_mean",
         "O_i_heur_mean",
+        "individual_xG_per_60",
         "on_ice_xGF_per_60",
         "on_ice_O_attack_ml_mean",
         "B_i_shootable_oz_att",
@@ -975,7 +1199,9 @@ def build_player_strength_5v5(
         ["position_group", "is_qualified", "overall_pct", "toi_5v5_min", "player_id"],
         ascending=[True, False, False, False, True],
     )
-    return out.reset_index(drop=True)
+    out = out.reset_index(drop=True)
+    out.attrs["thresholds"] = thresholds
+    return out
 
 
 __all__ = [
@@ -985,6 +1211,7 @@ __all__ = [
     "assign_team_style_badge",
     "build_player_strength_5v5",
     "build_team_strength_5v5",
+    "compute_player_thresholds",
     "map_to_empirical_percentile",
     "percentile_rank_0_100",
     "weighted_z_blend",

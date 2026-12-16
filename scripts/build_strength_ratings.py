@@ -19,6 +19,7 @@ if str(ROOT / "src") not in sys.path:
 from ice_control.aggregation.strength import (  # noqa: E402
     build_player_strength_5v5,
     build_team_strength_5v5,
+    compute_player_thresholds,
 )
 
 
@@ -124,8 +125,14 @@ def run_build_strength_ratings(
         team_summary, team_allplay, team_ml, team_weighted
     )
     player_df = build_player_strength_5v5(
-        player_summary, player_allplay, player_ml, player_weighted
+        player_summary,
+        player_allplay,
+        player_ml,
+        player_weighted,
+        team_allplay_5v5=team_allplay,
+        allplay_dir=allplay_dir,
     )
+    thresholds = player_df.attrs.get("thresholds") or compute_player_thresholds(team_allplay)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     team_df.to_parquet(out_dir / "team_strength_5v5.parquet", index=False)
@@ -161,6 +168,10 @@ def run_build_strength_ratings(
         "n_defensemen_qualified": int(
             ((player_df["position_group"] == "D") & player_df["is_qualified"]).sum()
         ),
+        "confidence_tier_counts": {
+            str(k): int(v) for k, v in player_df["confidence_tier"].value_counts().items()
+        },
+        "thresholds": thresholds,
         "team_style_badge_counts": team_df["style_badge"].value_counts().to_dict(),
         "top_5_teams": _team_records(top_5_teams),
         "bottom_5_teams": _team_records(bottom_5_teams),

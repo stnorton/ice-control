@@ -29,12 +29,13 @@ Tab 1 turns all 5v5 team and skater signals into **0–100 NHL percentiles** (`5
   - *Total Strength* = **40% Offense / 40% Defense / 15% Goaltending / 5% Finishing** (reflects total 5v5 results while heavily weighting process over noisy finishing).
 
 ### Skater 5v5 Pillars (Scored Separately for Forwards vs. Defensemen)
-- **Finishing Threat (60% / 40%):** **60%** personal 2-second ML scoring opportunity + **40%** personal share of the team's on-ice opportunity (spotlights players who get open in dangerous triangles and act as the primary trigger).
-- **Play Driving & Space (40% / 35% / 25%):** **40%** on-ice `xGF/60` + **35%** on-ice team ML opportunity + **25%** personal dangerous space created off-puck.
-- **Defensive Prevention (50% / 25% / 25%):** **50%** on-ice `xGA/60` (flipped) + **25%** context-adjusted opponent dangerous space allowed while on ice (flipped) + **25%** personal dangerous space controlled or denied by that defender.
-- **Position-Specific Overall Composites:**
+- **Finishing Threat (50% / 30% / 20%):** **50%** all-play 5v5 individual expected goals per 60 minutes (`ixG/60`) + **30%** Empirical-Bayes-shrunk (`k = 15`) personal 2-second ML scoring opportunity (`O_i_ml`) + **20%** EB-shrunk personal share of the team's on-ice opportunity (`O_i_ml_share`), balancing full-sample 5v5 shooting danger with high-leverage goal-clip timing (falls back to `60% / 40%` when `ixG/60` is unavailable).
+- **Play Driving & Space (40% / 35% / 25%):** **40%** on-ice `xGF/60` + **35%** EB-shrunk on-ice team ML opportunity + **25%** EB-shrunk personal dangerous space created off-puck (`k = 15`).
+- **Defensive Prevention (50% / 25% / 25%):** **50%** on-ice `xGA/60` (flipped) + **25%** EB-shrunk context-adjusted opponent dangerous space allowed while on ice (flipped) + **25%** EB-shrunk personal dangerous space controlled or denied by that defender (`k = 15`).
+- **Position-Specific Overall Composites & Guardrails:**
   - *Forwards:* **35%** Finishing Threat / **40%** Play Driving & Space / **25%** Defensive Prevention.
   - *Defensemen:* **10%** Finishing Threat / **35%** Play Driving & Space / **55%** Defensive Prevention.
+  - *Outlier Capping:* Every component and pillar z-score is winsorized to `[-3.0, +3.0]` before combining so a single noisy outlier cannot dominate an overall rating.
 
 ---
 
@@ -59,8 +60,9 @@ Tab 1 turns all 5v5 team and skater signals into **0–100 NHL percentiles** (`5
 
 ## 3. Uncertainty, Sample Size & Limitations (How Not to Misread It)
 
-- **Confidence Pills (`High` / `Medium` / `Low`):**
-  - *Skaters:* **`High`** (`500+` 5v5 min & `40+` tracked goals) = full-season regulars; **`Medium`** (`300+` 5v5 min & `25+` goals, qualified) = role or injury-shortened skaters; **`Low`** (`100–299` min or `<25` goals) = small-sample noise, mapped onto the qualified peer distribution without distorting league averages.
+- **Confidence Pills (`High` / `Medium` / `Low`, Season-Scaled + Two-Way Goal Minimums):**
+  - *Skaters (Full Season, e.g. `2024–25`):* **`High`** (`500+` 5v5 min, `40+` total tracked goals, and `12+` GF & `12+` GA) = full-season regulars; **`Medium`** (`300+` 5v5 min, `25+` total goals, and `8+` GF & `8+` GA, qualified) = role or injury-shortened skaters; **`Low`** (down to `100+` min or below side/total goal gates) = small-sample noise, mapped onto the qualified peer distribution without distorting league averages.
+  - *In-Progress Season Scaling (`2026–27`):* Thresholds scale proportionally by `season_fraction = clip(max_team_5v5_TOI / 4000, 0.25, 1.0)` (so `2026–27` uses `200+` min / `17+` total / `5+` per side for **`High`**, `125+` min / `11+` total / `3+` per side for **`Medium`**, and `40+` min for **`All`**). Goal-conditioned metrics are Empirical-Bayes shrunk (`k = 15`) toward position-group peer means and z-scores are capped at `[-3, +3]`.
   - *Teams:* **`High`** = minimum goal support for and against plus `>= 60%` clip coverage; **`Medium`** = at least one role supported and `>= 40%` coverage; else **`Low`**.
 - **Full Season (`2024–25`, 82 GP) vs. Early / In-Progress Season (`2026–27`, ~32 GP):**
   - Over ~30–34 games, **Finishing (`GF − xGF`)** and **Goaltending (`GSAx`)** swing wildly on a handful of hot or cold shooting/save nights, whereas skating and shot-generation volume (`xGF/60`, `xGA/60`) stabilize much faster. Always check Confidence Pills before drawing conclusions on an in-progress season.

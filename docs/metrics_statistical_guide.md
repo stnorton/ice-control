@@ -111,14 +111,15 @@ Implemented in `src/ice_control/aggregation/strength.py` on `5v5_goalies` (popul
   - `finishing_pct`: $z(\text{GF} - \text{xGF})$
   - `overall_skater_pct`: $0.50\, \text{Offense}_z + 0.50\, \text{Defense}_z$
   - `overall_total_pct`: $0.40\, \text{Offense}_z + 0.40\, \text{Defense}_z + 0.15\, \text{Goaltending}_z + 0.05\, \text{Finishing}_z$
-- **Skater Pillars (scored separately within Forwards `F` and Defensemen `D`; moments fit strictly on qualified skaters $\text{TOI}_{5\text{v}5} \ge 300\text{ min}$ & $n_{\text{goals,total}} \ge 25$, non-qualified $\ge 100\text{ min}$ mapped via `np.searchsorted`):**
-  - `finishing_pct`: $0.60\, z(O_i^{\text{ML}}) + 0.40\, z(O_{i,\text{share}}^{\text{ML}})$ (fallback to heuristic if ML missing)
-  - `play_driving_pct`: $0.40\, z(\text{On-Ice xGF}/60) + 0.35\, z(\text{On-Ice } O_A^{\text{ML}}) + 0.25\, z(B_i^{\text{att}})$
-  - `defense_pct`: $0.50\, [-z(\text{On-Ice xGA}/60)] + 0.25\, [-z(\text{On-Ice } B_A^{\text{IPW(c=0.03)}})] + 0.25\, z(B_i^{\text{def}})$
+- **Skater Pillars (scored separately within Forwards `F` and Defensemen `D`; Empirical-Bayes shrinkage `k = 15`, `[-3.0, +3.0]` winsorization, and season-scaled qualification):**
+  - `finishing_pct`: $0.50\, z(\text{ixG}/60) + 0.30\, z(O_i^{\text{ML,EB}}) + 0.20\, z(O_{i,\text{share}}^{\text{ML,EB}})$ (falls back to $0.60\, z(O_i^{\text{ML,EB}}) + 0.40\, z(O_{i,\text{share}}^{\text{ML,EB}})$ if `ixG/60` is unavailable, and to heuristic $O_i$ if ML is missing)
+  - `play_driving_pct`: $0.40\, z(\text{On-Ice xGF}/60) + 0.35\, z(\text{On-Ice } O_A^{\text{ML,EB}}) + 0.25\, z(B_i^{\text{att,EB}})$
+  - `defense_pct`: $0.50\, [-z(\text{On-Ice xGA}/60)] + 0.25\, [-z(\text{On-Ice } B_A^{\text{IPW(c=0.03),EB}})] + 0.25\, z(B_i^{\text{def,EB}})$
   - `overall_pct` (**Forwards `F`**): $0.35\, \text{Finishing}_z + 0.40\, \text{PlayDriving}_z + 0.25\, \text{Defense}_z$
   - `overall_pct` (**Defensemen `D`**): $0.10\, \text{Finishing}_z + 0.35\, \text{PlayDriving}_z + 0.55\, \text{Defense}_z$
-- **Confidence Tiers:**
-  - *Skaters:* `High` ($\text{TOI}_{5\text{v}5} \ge 500\text{ min}$ & $n_{\text{goals,total}} \ge 40$), `Medium` ($\ge 300\text{ min}$ & $\ge 25\text{ goals}$), `Low` ($<300\text{ min}$ or $<25\text{ goals}$ down to $100\text{ min}$).
+  - *Empirical-Bayes Shrinkage & Winsorization:* Goal-conditioned tracking metrics are shrunk toward the position-group qualified-peer mean $\mu_{\text{prior}}$ via $(n \cdot x + 15\,\mu_{\text{prior}})/(n + 15)$ before z-scoring ($n = n_{\text{goals,for}}$ for attacking metrics, $n = n_{\text{goals,against}}$ for defending metrics); unconditional all-play 5v5 `ixG/60`, `xGF/60`, and `xGA/60` are unshrunk. Every component z-score and pillar z-score (`finishing_z`, `play_driving_z`, `defense_z`) is clipped to $[-3.0, +3.0]$ before combining into `overall_z`.
+- **Confidence Tiers (Season-Scaled via $\text{season\_fraction} = \operatorname{clip}(\max \text{Team TOI}_{5\text{v}5} / 4000, 0.25, 1.0)$):**
+  - *Skaters (Full Season, $\text{season\_fraction} = 1.0$):* `High` ($\text{TOI}_{5\text{v}5} \ge 500\text{ min}$, $n_{\text{goals,total}} \ge 40$, $n_{\text{GF}} \ge 12$, $n_{\text{GA}} \ge 12$), `Medium` ($\ge 300\text{ min}$, $\ge 25\text{ total}$, $\ge 8$ GF & $\ge 8$ GA; `is_qualified=True`), `Low` (below qualified gates down to $\ge 100\text{ min}$, mapped onto qualified peers via `np.searchsorted`). Partial seasons scale each threshold proportionally (e.g., `2026–27` uses `200m / 17g / 5` High, `125m / 11g / 3` Medium, `40m` minimum).
   - *Teams:* `High` (both roles meet min support & $\min\text{coverage} \ge 0.60$), `Medium` ($\ge 1$ role supported & $\min\text{coverage} \ge 0.40$), else `Low`.
 
 ---
