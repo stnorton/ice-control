@@ -1604,6 +1604,7 @@ def build_explorer_payload(
     season_label: str = "2024-25",
     extra_seasons: dict[str, dict[str, Any]] | None = None,
     pending_seasons: list[dict[str, str] | str] | None = None,
+    default_season: str | None = None,
 ) -> dict[str, Any]:
     """Package goal buildup playback, spatial surfaces, counterfactuals, and multi-season summaries."""
     if max_goals < 1:
@@ -1622,10 +1623,10 @@ def build_explorer_payload(
     ctrl_params = ControlParams(goalie_policy="exclude")
     opp_params = HeuristicParams()
 
-    default_season = _clean_str(season_label, "2024-25") or "2024-25"
+    primary_id = _clean_str(season_label, "2024-25") or "2024-25"
     default_bundle = _build_season_bundle(
-        season_id=default_season,
-        season_label=default_season,
+        season_id=primary_id,
+        season_label=primary_id,
         pilot_dir=pilot_dir,
         aggregation_dir=aggregation_dir,
         attribution_dir=attribution_dir,
@@ -1645,8 +1646,8 @@ def build_explorer_payload(
         opp_params=opp_params,
     )
 
-    seasons: dict[str, dict[str, Any]] = {default_season: default_bundle}
-    season_order: list[str] = [default_season]
+    seasons: dict[str, dict[str, Any]] = {primary_id: default_bundle}
+    season_order: list[str] = [primary_id]
 
     if extra_seasons:
         for raw_sid, spec in extra_seasons.items():
@@ -1733,13 +1734,21 @@ def build_explorer_payload(
             if sid not in season_order:
                 season_order.append(sid)
 
+    active_default = _clean_str(default_season) if default_season else None
+    if active_default and active_default in seasons:
+        selected_default = active_default
+        default_bundle = seasons[selected_default]
+        season_order = [selected_default] + [s for s in season_order if s != selected_default]
+    else:
+        selected_default = primary_id
+
     payload: dict[str, Any] = {
         "schema_version": "explorer-v4",
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "population_label": POPULATION_LABEL,
         "population_badge": POPULATION_BADGE,
         "all_situations_stratum": ALL_SITUATIONS_STRATUM,
-        "default_season": default_season,
+        "default_season": selected_default,
         "season_order": season_order,
         "seasons": seasons,
         "grid": {
@@ -1816,6 +1825,7 @@ def build_goal_explorer(
     season_label: str = "2024-25",
     extra_seasons: dict[str, dict[str, Any]] | None = None,
     pending_seasons: list[dict[str, str] | str] | None = None,
+    default_season: str | None = None,
 ) -> dict[str, Any]:
     """Build payload, render index.html, and write explorer_manifest.json."""
     t0 = time.perf_counter()
@@ -1834,6 +1844,7 @@ def build_goal_explorer(
         season_label=season_label,
         extra_seasons=extra_seasons,
         pending_seasons=pending_seasons,
+        default_season=default_season,
     )
     html_text = render_explorer_html(payload)
 

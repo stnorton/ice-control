@@ -87,6 +87,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Repeatable pending/syncing season id (e.g. --pending-season 2026-27)",
     )
+    parser.add_argument(
+        "--default-season",
+        default=None,
+        help="Optional season id to select as default on load (overrides --season-label)",
+    )
     return parser.parse_args(argv)
 
 
@@ -96,13 +101,14 @@ def _opt_path(val: str | None) -> str | None:
 
 def _load_season_specs(
     specs_json: str | None,
-) -> tuple[dict[str, dict[str, Any]] | None, list[dict[str, str] | str]]:
-    """Load optional extra/pending season definitions from a JSON file."""
+) -> tuple[dict[str, dict[str, Any]] | None, list[dict[str, str] | str], str | None]:
+    """Load optional extra/pending season definitions and default_season from a JSON file."""
     if not specs_json:
-        return None, []
+        return None, [], None
     raw = json.loads(Path(specs_json).read_text(encoding="utf-8"))
     extra: dict[str, dict[str, Any]] = {}
     pending: list[dict[str, str] | str] = []
+    default_season: str | None = None
     if isinstance(raw, list):
         for entry in raw:
             if not isinstance(entry, dict) or not entry.get("id"):
@@ -113,6 +119,8 @@ def _load_season_specs(
             else:
                 extra[sid] = entry
     elif isinstance(raw, dict):
+        if raw.get("default_season"):
+            default_season = str(raw["default_season"]).strip() or None
         if "extra_seasons" in raw or "pending_seasons" in raw:
             if isinstance(raw.get("extra_seasons"), dict):
                 extra.update(raw["extra_seasons"])
@@ -122,13 +130,14 @@ def _load_season_specs(
             for sid, spec in raw.items():
                 if isinstance(spec, dict):
                     extra[str(sid)] = spec
-    return (extra or None), pending
+    return (extra or None), pending, default_season
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the Goal Explorer builder and print manifest summary."""
     args = parse_args(argv)
-    extra_seasons, json_pending = _load_season_specs(_opt_path(args.season_specs_json))
+    extra_seasons, json_pending, json_default = _load_season_specs(_opt_path(args.season_specs_json))
+    default_season = _opt_path(args.default_season) or json_default
 
     pending_seasons: list[dict[str, str] | str] = list(json_pending)
     if args.pending_season is not None:
@@ -150,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         season_label=args.season_label,
         extra_seasons=extra_seasons,
         pending_seasons=pending_seasons or None,
+        default_season=default_season,
     )
     print(json.dumps(manifest, indent=2))
     return 0

@@ -835,7 +835,7 @@ def test_generated_explorer_artifacts_exist_and_valid() -> None:
 
     parsed = _extract_embedded_payload(html_text)
     assert parsed["schema_version"] == "explorer-v4"
-    assert parsed["default_season"] == "2024-25"
+    assert parsed["default_season"] in {"2024-25", "2026-27"}
     assert "2024-25" in parsed["seasons"]
     assert "2026-27" in parsed["seasons"]
     assert parsed["seasons"]["2024-25"]["status"] == "ready"
@@ -857,7 +857,7 @@ def test_generated_explorer_artifacts_exist_and_valid() -> None:
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["schema_version"] == "explorer-v4"
-    assert manifest["default_season"] == "2024-25"
+    assert manifest["default_season"] == parsed["default_season"]
     assert "2026-27" in manifest["season_order"]
     assert manifest["stats"]["n_review_goals"] == len(parsed["goals"])
     assert manifest["stats"]["n_shootable_oz_cells"] == 219

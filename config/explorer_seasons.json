@@ -1,4 +1,5 @@
 {
+  "default_season": "2026-27",
   "extra_seasons": {
     "2026-27": {
       "label": "2026-27 (In Progress)",
@@ -8,7 +9,7 @@
       "allplay_dir": "outputs/allplay_context_20262027",
       "oof_ml_dir": "outputs/opportunity_oof_20262027",
       "weighting_dir": "outputs/collider_weighting_20262027",
-      "model_eval_json": null,
+      "model_eval_json": "outputs/opportunity_model_season/model_evaluation.json",
       "strength_dir": "outputs/strength_20262027",
       "max_goals": 25
     }
