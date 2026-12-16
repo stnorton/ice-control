@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/tannermanett/Statsyuk-xGoals-Model",
+  "revision": "24aad466db6cfee6fe73b2d52f78a9a85ef126d0",
+  "files": {
+    "pipeline.ipynb": "9b47c125802f024644f39141e93be96cbf099072850624ae00541fb28ce064b7",
+    "requirement.txt": "8a205ff8dc5526707d4d1b2cd4235b5402adbcc3a0045216d47dc7198b68bfa4",
+    "LICENSE": "8b3665404ecf1e78593bc81ca8ad4ac60ed97aec2aa8f0905b266c1fe4435d83",
+    "README.md": "625c3d7098effb6403967e0568714452ebbed48378166ea37e5af69923658cc1",
+    "xgb_combined_gpu_random.pkl": "c6132cf990c1d10b3c6327f3862210a41d627df40f1eac208e52f977a61fba0f",
+    "data/xg_table.csv.gz": "9856a4b6a9c9f2379b269a6e4d9417fb7831da3d18348e00e9e3e34e76b7ef1b"
+  }
+}

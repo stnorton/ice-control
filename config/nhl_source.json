@@ -1,0 +1,34 @@
+{
+  "repository": "https://github.com/eker3777/nhl-tracking-pipeline",
+  "revision": "804c8ce2f8c9106d8bb8ba891b99b321c9a9357c",
+  "record_id": 21608977,
+  "doi": "10.5281/zenodo.21608977",
+  "record_license": {
+    "id": "mit-license"
+  },
+  "files": {
+    "docs/DATA_SOURCES.md": "afc6ab90439df28088ce093eab4e136ca29d47748d386d0ed675f86dfe9993c2",
+    "docs/METHODS.md": "b825bb0faf6279d957477f486d8e4a57d64a6b4175e96cbc8e75ea93abc779f3",
+    "docs/RAW_ARCHIVE.md": "66ee8ef338f3dffa417cfb373a24be241cdee143bf26620e6ce00dc73923c8e5",
+    "docs/SCHEMA.md": "6cf1f707731a74b9fda244648a7d838501094c554c079aeb7e74f90f183b4089",
+    "LICENSE": "564bbc5ea50dd67702454407682b95de9b83804a1b18b0d6a77cd2def103660c",
+    "requirements.txt": "e70713efbef1d084304426d5d020247086374bb29194f5bd82a078aa5e3cd988",
+    "src/build_processed.py": "68dc6c3d65c770e56409df8e2e8ec401b2fb8dd59151d1dfb809decfe8330db5",
+    "src/pipeline_common.py": "e8368407b55d9e114c4a2e0ac8ce921a6100b998936b46933408773cfe4f448a",
+    "src/shifts_html.py": "9c976adc15df1338a99215c23b21014c1e3b0691ef884d240c61a68c64c9d37b",
+    "src/stints.py": "bfe933c774c9890caad3b9df84d9313c756c3e1bd6cecd180d23e9a0d3787106",
+    "src/tracking_validation.py": "7bb62da87d98e89e3c9fe12dcd04c56207972e15456b970091c3214d3b40e3a3"
+  },
+  "archives": {
+    "manifest-20242025.jsonl": {
+      "url": "https://zenodo.org/api/records/21608977/files/manifest-20242025.jsonl/content",
+      "bytes": 1709793,
+      "checksum": "md5:32592a77d2cbc68a0b817298392e27ed"
+    },
+    "nhl-tracking-raw-20242025.zip": {
+      "url": "https://zenodo.org/api/records/21608977/files/nhl-tracking-raw-20242025.zip/content",
+      "bytes": 230562529,
+      "checksum": "md5:406e6053285bf830e83b2bce7d2c7ba6"
+    }
+  }
+}

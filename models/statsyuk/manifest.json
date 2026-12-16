@@ -1,0 +1,31 @@
+{
+  "model_id": "statsyuk-24aad466db6c-compat-v1",
+  "source": {
+    "repository": "https://github.com/tannermanett/Statsyuk-xGoals-Model",
+    "revision": "24aad466db6cfee6fe73b2d52f78a9a85ef126d0",
+    "files": {
+      "pipeline.ipynb": "9b47c125802f024644f39141e93be96cbf099072850624ae00541fb28ce064b7",
+      "requirement.txt": "8a205ff8dc5526707d4d1b2cd4235b5402adbcc3a0045216d47dc7198b68bfa4",
+      "LICENSE": "8b3665404ecf1e78593bc81ca8ad4ac60ed97aec2aa8f0905b266c1fe4435d83",
+      "README.md": "625c3d7098effb6403967e0568714452ebbed48378166ea37e5af69923658cc1",
+      "xgb_combined_gpu_random.pkl": "c6132cf990c1d10b3c6327f3862210a41d627df40f1eac208e52f977a61fba0f",
+      "data/xg_table.csv.gz": "9856a4b6a9c9f2379b269a6e4d9417fb7831da3d18348e00e9e3e34e76b7ef1b"
+    }
+  },
+  "environment": {
+    "python": "3.12.1",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "numpy": "2.3.4",
+    "pandas": "2.3.3",
+    "scipy": "1.16.3",
+    "scikit-learn": "1.7.2",
+    "imbalanced-learn": "0.14.0",
+    "xgboost": "3.0.0"
+  },
+  "exported_model_sha256": "eeabebfbeae3feb97924b04e5aae99e4ca2b70bc92c2ae1382871fb04cae5065",
+  "feature_contract_sha256": "4296d3a923ee14d362a8bd37b924538fb78563315a4e151b9cafda2311b3f150",
+  "preprocessing_sha256": "5fd6714361c7b6dbd7b582ade08cf0bdf8b4d9c6bf647fad3713016069d50af9",
+  "adapter_sha256": "e9e9e4cf46ab9cd44713683dfa06fa95062a86ebd26f2193696ff810d28b556e",
+  "export_method": "Original fitted trees exported for CPU inference; no retraining",
+  "tree_count": 583
+}

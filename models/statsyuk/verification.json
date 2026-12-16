@@ -1,0 +1,112 @@
+{
+  "model_id": "statsyuk-24aad466db6c-compat-v1",
+  "sample_rows": 570,
+  "scored_rows": 570,
+  "feature_max_abs_difference": 0.0,
+  "prediction_max_abs_difference": 0.0,
+  "notebook_preview_max_abs_difference": 3.721313476812149e-07,
+  "notebook_preview_rounded_match": true,
+  "cpu_inference_verified": true,
+  "sample_sha256": "3376d47795a6f411df4170e9ee13385262e5d13c0ccf36e9caf33ea862c10a98",
+  "source_inventory": {
+    "raw_seasons": {
+      "20132014": 113769,
+      "20142015": 116770,
+      "20152016": 111675,
+      "20162017": 116107,
+      "20172018": 123984,
+      "20182019": 121611,
+      "20192020": 110795,
+      "20202021": 76650,
+      "20212022": 118413,
+      "20222023": 129419,
+      "20232024": 129014,
+      "20242025": 122412
+    },
+    "retained_seasons": {
+      "20132014": 108026,
+      "20142015": 116763,
+      "20152016": 105125,
+      "20162017": 116085,
+      "20172018": 123975,
+      "20182019": 121527,
+      "20192020": 110726,
+      "20202021": 76650,
+      "20212022": 118352,
+      "20222023": 129327,
+      "20232024": 128926,
+      "20242025": 122342
+    },
+    "event_types": {
+      "shot-on-goal": 849277,
+      "blocked-shot": 449255,
+      "goal": 92087
+    },
+    "raw_labels": {
+      "0": 1298532,
+      "1": 92087
+    },
+    "game_types": {
+      "1": 77731,
+      "2": 1221569,
+      "3": 91319
+    },
+    "retained_event_types": {
+      "shot-on-goal": 841489,
+      "blocked-shot": 445599,
+      "goal": 90736
+    },
+    "retained_labels": {
+      "0": 1287088,
+      "1": 90736
+    },
+    "cleaning_counts": {
+      "raw_rows": 1390619,
+      "season_eligible_rows": 1390619,
+      "core_complete_rows": 1378329,
+      "geometry_retained_rows": 1377824
+    },
+    "flow_audit": {
+      "infinite_movement_rows": 0,
+      "negative_prior_interval_rows": 0,
+      "zero_prior_interval_rows": 0,
+      "missing_home_score_rows": 274522,
+      "missing_away_score_rows": 274522
+    },
+    "notebook_training_seasons_if_rebuilt": [
+      20132014,
+      20142015,
+      20152016,
+      20162017,
+      20172018,
+      20182019,
+      20192020,
+      20202021,
+      20212022
+    ],
+    "notebook_holdout_seasons": [
+      20222023,
+      20232024,
+      20242025
+    ],
+    "artifact_training_provenance": "No saved row/game manifest; notebook membership inferred, not verified"
+  },
+  "notebook_recorded_holdout_metrics": {
+    "log_loss": 0.2087,
+    "roc_auc": 0.7994,
+    "brier": 0.0576
+  },
+  "readme_reported_holdout_metrics": {
+    "log_loss": 0.416,
+    "roc_auc": 0.799,
+    "brier": 0.14
+  },
+  "full_holdout_metrics_recomputed": false,
+  "notebook_recorded_cleaning_counts": {
+    "raw_rows": 1370775,
+    "core_complete_rows": 1358485,
+    "train_rows": 997229,
+    "holdout_rows": 360751
+  },
+  "current_source_differs_from_recorded_notebook_data": true
+}

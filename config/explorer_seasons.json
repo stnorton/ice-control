@@ -1,0 +1,17 @@
+{
+  "extra_seasons": {
+    "2026-27": {
+      "label": "2026-27 (In Progress)",
+      "pilot_dir": "data/nhl/review-20262027",
+      "aggregation_dir": "outputs/aggregation_20262027",
+      "attribution_dir": null,
+      "allplay_dir": "outputs/allplay_context_20262027",
+      "oof_ml_dir": "outputs/opportunity_oof_20262027",
+      "weighting_dir": "outputs/collider_weighting_20262027",
+      "model_eval_json": null,
+      "strength_dir": "outputs/strength_20262027",
+      "max_goals": 25
+    }
+  },
+  "pending_seasons": []
+}
